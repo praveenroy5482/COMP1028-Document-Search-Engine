@@ -1,0 +1,4 @@
+Subject: Edge-Case Normalization Test (Hyphens, Quotes & Symbols)
+"Renewable-energy" systems—solar/wind, grid-tied & off-grid—must handle punctuation! Example tokens: [high-efficiency], (cost-effective), energy...energy; power::storage, 100% deterministic, C11/ISO-9899.
+Repeated hyphens --- and symbols @#$%^&*() should not create empty tokens.
+Query normalization test: renewable-energy equals renewable + energy!
