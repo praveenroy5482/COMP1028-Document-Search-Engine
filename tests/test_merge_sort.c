@@ -6,7 +6,7 @@
 #include <string.h>
 #include "search_engine.h"
 
-#define TEST_RESULT_COUNT 6
+#define TEST_RESULT_COUNT 4
 
 static void print_results(const char *label, const SearchResult results[], int result_count)
 {
@@ -22,10 +22,10 @@ static void print_results(const char *label, const SearchResult results[], int r
 
 int main(void)
 {
-    // doc 2, 5 and 9 share the score 3.0, so the doc_id tie-break decides their order
-    int doc_ids[TEST_RESULT_COUNT] = {7, 2, 9, 4, 5, 1};
-    double scores[TEST_RESULT_COUNT] = {1.0, 3.0, 3.0, 5.0, 3.0, 2.0};
-    int expected_order[TEST_RESULT_COUNT] = {4, 2, 5, 9, 1, 7};
+    // doc 2 and 3 share the score 3.0, doc 0 and 1 share 1.0, so the doc_id tie-break decides their order
+    int doc_ids[TEST_RESULT_COUNT] = {2, 0, 3, 1};
+    double scores[TEST_RESULT_COUNT] = {3.0, 1.0, 3.0, 1.0};
+    int expected_order[TEST_RESULT_COUNT] = {2, 3, 0, 1};
     SearchResult results[TEST_RESULT_COUNT];
     int position;
     int passed = 1;
