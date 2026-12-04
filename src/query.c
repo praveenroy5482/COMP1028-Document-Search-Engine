@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include "search_engine.h"
 
 // ---------- ranking ----------
@@ -325,24 +326,29 @@ int search_linear_scan(const Document docs[], int doc_count, const char *query,
 // ---------- main search: inverted index ----------
 
 // looks up each query term in the hash table and walks its posting list
-// score = sum of the query-term frequencies in the document
-int search_inverted_index(const InvertedIndex *index, const char *query,
-                          SearchResult results[], int max_results)
+// use_tfidf = 0: score = sum of the query-term frequencies in the document
+// use_tfidf = 1: every frequency is multiplied by the idf of its term first,
+//                idf = log((doc_count + 1) / (doc_freq + 1)) + 1
+//                so a rare term counts more than a term that is in almost every document
+int search_inverted_index(const InvertedIndex *index, const Document docs[], int doc_count,
+                          const char *query, int use_tfidf, SearchResult results[], int max_results)
 {
     char query_terms[MAX_TERMS_IN_QUERY][MAX_WORD_LEN];
     const TermNode *found_terms[MAX_TERMS_IN_QUERY];
+    double term_weights[MAX_TERMS_IN_QUERY];
     const PostingNode *posting;
     SearchResult *all_results;
     int *position_of_doc;
     int term_count;
     int term_position;
-    int largest_doc_id = -1;
+    int doc_position;
+    int largest_doc_id = 0;
     int doc_id;
     int all_count = 0;
     int position;
     int result_count;
 
-    if (index == NULL || results == NULL || max_results <= 0)
+    if (index == NULL || docs == NULL || doc_count <= 0 || results == NULL || max_results <= 0)
     {
         return 0;
     }
@@ -353,32 +359,28 @@ int search_inverted_index(const InvertedIndex *index, const char *query,
         return 0;
     }
 
-    // step 1: find every term once and remember the largest doc_id we will see
+    // step 1: find every term once and work out how much it is worth
     for (term_position = 0; term_position < term_count; term_position++)
     {
         found_terms[term_position] = lookup_term_hash(index, query_terms[term_position]);
-        if (found_terms[term_position] != NULL)
+        term_weights[term_position] = 1.0;
+        if (use_tfidf != 0 && found_terms[term_position] != NULL)
         {
-            posting = found_terms[term_position]->postings;
-            while (posting != NULL)
-            {
-                if (posting->doc_id > largest_doc_id)
-                {
-                    largest_doc_id = posting->doc_id;
-                }
-                posting = posting->next;
-            }
+            term_weights[term_position] = log((double)(doc_count + 1)
+                                              / (double)(found_terms[term_position]->doc_freq + 1)) + 1.0;
         }
-    }
-
-    // none of the terms is in the index
-    if (largest_doc_id < 0)
-    {
-        return 0;
     }
 
     // step 2: position_of_doc[doc_id] tells where that document is in all_results
     // -1 means the document has not been added yet
+    for (doc_position = 0; doc_position < doc_count; doc_position++)
+    {
+        if (docs[doc_position].doc_id > largest_doc_id)
+        {
+            largest_doc_id = docs[doc_position].doc_id;
+        }
+    }
+
     position_of_doc = malloc((size_t)(largest_doc_id + 1) * sizeof(int));
     all_results = malloc((size_t)(largest_doc_id + 1) * sizeof(SearchResult));
     if (position_of_doc == NULL || all_results == NULL)
@@ -394,7 +396,7 @@ int search_inverted_index(const InvertedIndex *index, const char *query,
         position_of_doc[doc_id] = -1;
     }
 
-    // step 3: add the frequencies of every term to its documents
+    // step 3: add the (weighted) frequencies of every term to its documents
     for (term_position = 0; term_position < term_count; term_position++)
     {
         if (found_terms[term_position] != NULL)
@@ -403,7 +405,7 @@ int search_inverted_index(const InvertedIndex *index, const char *query,
             while (posting != NULL)
             {
                 doc_id = posting->doc_id;
-                if (doc_id >= 0)
+                if (doc_id >= 0 && doc_id <= largest_doc_id)
                 {
                     // first time we see this document, give it a new place
                     if (position_of_doc[doc_id] == -1)
@@ -414,7 +416,7 @@ int search_inverted_index(const InvertedIndex *index, const char *query,
                     }
 
                     position = position_of_doc[doc_id];
-                    all_results[position].score += posting->term_freq;
+                    all_results[position].score += posting->term_freq * term_weights[term_position];
                     all_results[position].matched_terms++;
                     add_matched_term(&all_results[position], query_terms[term_position]);
                 }
