@@ -134,15 +134,37 @@ void merge_sort_results(SearchResult results[], int left, int right)
 
 // ---------- query parsing ----------
 
-#define MAX_TERMS_IN_QUERY 64
+#define MAX_TERMS_IN_QUERY 128
 #define MAX_DOC_TERMS 200000
+#define STOPWORD_FILE "data/stopwords.txt"
 
 // holds the words of one document while the linear scan reads it
 // it is a global array because it is too big to put on the stack
 static char document_terms[MAX_DOC_TERMS][MAX_WORD_LEN];
 
+// the same stopword list the index uses, loaded once the first time a query is parsed
+// normalize_and_tokenize does not remove stopwords, so the query has to do it itself,
+// otherwise the linear scan would count words like "the" that the index never stored
+static char query_stopwords[MAX_STOPWORDS][MAX_WORD_LEN];
+static int query_stopword_count = 0;
+static int stopwords_loaded = 0;
+
+static void load_query_stopwords(void)
+{
+    if (stopwords_loaded == 0)
+    {
+        query_stopword_count = load_stopwords(STOPWORD_FILE, query_stopwords, MAX_STOPWORDS);
+        if (query_stopword_count < 0)
+        {
+            query_stopword_count = 0;
+        }
+        stopwords_loaded = 1;
+    }
+}
+
 // splits the query with the same tokenizer that is used for the documents
-// a repeated term is only kept once, so "energy energy" works like "energy"
+// stopwords are dropped and a repeated term is only kept once,
+// so "the energy energy" works like "energy"
 // returns the number of different terms in the query
 static int parse_query(const char *query, char query_terms[][MAX_WORD_LEN])
 {
@@ -158,12 +180,19 @@ static int parse_query(const char *query, char query_terms[][MAX_WORD_LEN])
         return 0;
     }
 
+    load_query_stopwords();
     raw_count = normalize_and_tokenize(query, raw_terms, MAX_TERMS_IN_QUERY);
 
     for (raw_position = 0; raw_position < raw_count; raw_position++)
     {
-        // look if we already have this term
+        // a stopword is treated as if we already have it, so it is skipped
         already_have = 0;
+        if (is_stopword(raw_terms[raw_position], query_stopwords, query_stopword_count))
+        {
+            already_have = 1;
+        }
+
+        // look if we already have this term
         for (check_position = 0; check_position < term_count; check_position++)
         {
             if (strcmp(query_terms[check_position], raw_terms[raw_position]) == 0)
