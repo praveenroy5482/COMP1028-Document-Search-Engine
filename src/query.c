@@ -1,39 +1,19 @@
 // query.c
 // owner: zhao zhenke
-// module 4: query search and ranking
+// module 4: query parsing, deterministic scoring and ranking
+//
+// ranking rule used everywhere in this file:
+//   higher score first, equal scores -> smaller doc_id first
+// doc_id is unique, so every list has exactly one correct order
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "search_engine.h"
 
-// todo implement inverted index search
-int search_inverted_index(const InvertedIndex *index, const Document docs[], int doc_count, const char *query, int use_tfidf, SearchResult results[], int max_results)
-{
-    (void)index;
-    (void)docs;
-    (void)doc_count;
-    (void)query;
-    (void)use_tfidf;
-    (void)results;
-    (void)max_results;
-    return 0;
-}
+// ---------- ranking ----------
 
-// todo implement linear scan search
-int search_linear_scan(const Document docs[], int doc_count, const char *query, SearchResult results[], int max_results)
-{
-    (void)docs;
-    (void)doc_count;
-    (void)query;
-    (void)results;
-    (void)max_results;
-    return 0;
-}
-
-// ---------- ranking: merge sort ----------
-
-// returns 1 if the first result should be ranked before the second one
-// higher score comes first, equal scores fall back to the smaller doc_id
+// returns 1 if first must appear before second in the ranked list
 static int ranks_before(const SearchResult *first, const SearchResult *second)
 {
     if (first->score > second->score)
@@ -44,75 +24,409 @@ static int ranks_before(const SearchResult *first, const SearchResult *second)
     {
         return 0;
     }
+    // equal scores: tie-break on doc_id so the order never depends on input order
     return first->doc_id < second->doc_id;
 }
 
-// merges two sorted halves results[left..middle] and results[middle+1..right]
-static void merge_halves(SearchResult results[], int left, int middle, int right)
+// merges the sorted halves results[left..middle] and results[middle+1..right]
+// buffer must hold at least right - left + 1 results
+static void merge_halves(SearchResult results[], SearchResult buffer[],
+                         int left, int middle, int right)
 {
-    int total_count = right - left + 1;
-    int left_index = left;
-    int right_index = middle + 1;
-    int merged_index = 0;
-    SearchResult *merged = malloc((size_t)total_count * sizeof(SearchResult));
+    int left_position = left;
+    int right_position = middle + 1;
+    int buffer_position = 0;
+    int copy_position;
 
-    if (merged == NULL)
+    // take the better-ranked front element of the two halves each time
+    while (left_position <= middle && right_position <= right)
     {
-        printf("Error: out of memory while sorting results\n");
-        return;
-    }
-
-    // repeatedly take the better-ranked front item from the two halves
-    while (left_index <= middle && right_index <= right)
-    {
-        if (ranks_before(&results[right_index], &results[left_index]))
+        if (ranks_before(&results[right_position], &results[left_position]))
         {
-            merged[merged_index] = results[right_index];
-            right_index++;
+            buffer[buffer_position] = results[right_position];
+            right_position++;
         }
         else
         {
-            merged[merged_index] = results[left_index];
-            left_index++;
+            buffer[buffer_position] = results[left_position];
+            left_position++;
         }
-        merged_index++;
+        buffer_position++;
     }
 
-    // one half is used up, copy the rest of the other half
-    while (left_index <= middle)
+    // one half is used up, copy what is left of the other
+    while (left_position <= middle)
     {
-        merged[merged_index] = results[left_index];
-        left_index++;
-        merged_index++;
+        buffer[buffer_position] = results[left_position];
+        left_position++;
+        buffer_position++;
     }
-    while (right_index <= right)
+    while (right_position <= right)
     {
-        merged[merged_index] = results[right_index];
-        right_index++;
-        merged_index++;
+        buffer[buffer_position] = results[right_position];
+        right_position++;
+        buffer_position++;
     }
 
-    // copy the merged run back into the original array
-    for (merged_index = 0; merged_index < total_count; merged_index++)
+    for (copy_position = 0; copy_position < buffer_position; copy_position++)
     {
-        results[left + merged_index] = merged[merged_index];
+        results[left + copy_position] = buffer[copy_position];
     }
-    free(merged);
 }
 
-// sorts results[left..right] by descending score, ties by ascending doc_id
-void merge_sort_results(SearchResult results[], int left, int right)
+// recursive merge sort on results[left..right]
+static void merge_sort_range(SearchResult results[], SearchResult buffer[], int left, int right)
 {
     int middle;
 
-    // zero or one item is already sorted
     if (left >= right)
     {
         return;
     }
-
+    // written this way instead of (left + right) / 2 so it cannot overflow
     middle = left + (right - left) / 2;
-    merge_sort_results(results, left, middle);
-    merge_sort_results(results, middle + 1, right);
-    merge_halves(results, left, middle, right);
+    merge_sort_range(results, buffer, left, middle);
+    merge_sort_range(results, buffer, middle + 1, right);
+    merge_halves(results, buffer, left, middle, right);
+}
+
+// fallback if the buffer cannot be allocated: same order, O(n^2) but needs no extra memory
+static void insertion_sort_range(SearchResult results[], int left, int right)
+{
+    SearchResult current;
+    int outer;
+    int inner;
+
+    for (outer = left + 1; outer <= right; outer++)
+    {
+        current = results[outer];
+        inner = outer - 1;
+        while (inner >= left && ranks_before(&current, &results[inner]))
+        {
+            results[inner + 1] = results[inner];
+            inner--;
+        }
+        results[inner + 1] = current;
+    }
+}
+
+// sorts results[left..right] into ranked order (both ends inclusive)
+// one buffer is allocated here and shared by every recursive call
+void merge_sort_results(SearchResult results[], int left, int right)
+{
+    SearchResult *buffer;
+
+    if (results == NULL || left >= right)
+    {
+        return;
+    }
+
+    buffer = malloc((size_t)(right - left + 1) * sizeof(SearchResult));
+    if (buffer == NULL)
+    {
+        insertion_sort_range(results, left, right);
+        return;
+    }
+    merge_sort_range(results, buffer, left, right);
+    free(buffer);
+}
+
+// ---------- query parsing ----------
+
+#define MAX_TERMS_IN_QUERY 64
+#define MAX_DOC_TERMS 200000
+
+// holds the words of one document while the linear scan reads it
+// it is a global array because it is too big to put on the stack
+static char document_terms[MAX_DOC_TERMS][MAX_WORD_LEN];
+
+// splits the query with the same tokenizer that is used for the documents
+// a repeated term is only kept once, so "energy energy" works like "energy"
+// returns the number of different terms in the query
+static int parse_query(const char *query, char query_terms[][MAX_WORD_LEN])
+{
+    char raw_terms[MAX_TERMS_IN_QUERY][MAX_WORD_LEN];
+    int raw_count;
+    int term_count = 0;
+    int raw_position;
+    int check_position;
+    int already_have;
+
+    if (query == NULL)
+    {
+        return 0;
+    }
+
+    raw_count = normalize_and_tokenize(query, raw_terms, MAX_TERMS_IN_QUERY);
+
+    for (raw_position = 0; raw_position < raw_count; raw_position++)
+    {
+        // look if we already have this term
+        already_have = 0;
+        for (check_position = 0; check_position < term_count; check_position++)
+        {
+            if (strcmp(query_terms[check_position], raw_terms[raw_position]) == 0)
+            {
+                already_have = 1;
+            }
+        }
+
+        if (already_have == 0)
+        {
+            strcpy(query_terms[term_count], raw_terms[raw_position]);
+            term_count++;
+        }
+    }
+    return term_count;
+}
+
+// ---------- helpers for building results ----------
+
+// sets one result back to empty
+static void clear_result(SearchResult *result, int doc_id)
+{
+    result->doc_id = doc_id;
+    result->score = 0.0;
+    result->matched_terms = 0;
+    result->matched_list[0] = '\0';
+}
+
+// adds a term to the matched list of a result, for example "renewable, energy"
+// if the list is full the term is not added, but the score is still correct
+static void add_matched_term(SearchResult *result, const char *term)
+{
+    int used_length;
+    int space_left;
+    int needed_length;
+
+    used_length = (int)strlen(result->matched_list);
+    space_left = (int)sizeof(result->matched_list) - used_length - 1;
+    needed_length = (int)strlen(term) + 2; // +2 for ", "
+
+    if (needed_length > space_left)
+    {
+        return;
+    }
+
+    if (used_length > 0)
+    {
+        strcat(result->matched_list, ", ");
+    }
+    strcat(result->matched_list, term);
+}
+
+// sorts every matching document, then copies the best max_results of them into results
+// sorting first and cutting after means the top results are always the right ones
+static int copy_top_results(SearchResult all_results[], int all_count,
+                            SearchResult results[], int max_results)
+{
+    int copy_count;
+    int position;
+
+    if (all_count > 1)
+    {
+        merge_sort_results(all_results, 0, all_count - 1);
+    }
+
+    copy_count = all_count;
+    if (copy_count > max_results)
+    {
+        copy_count = max_results;
+    }
+
+    for (position = 0; position < copy_count; position++)
+    {
+        results[position] = all_results[position];
+    }
+    return copy_count;
+}
+
+// ---------- method a: linear scan ----------
+
+// baseline search: reads the text of every document for every query, no index used
+// score = sum of the query-term frequencies in the document (same formula as the index search)
+int search_linear_scan(const Document docs[], int doc_count, const char *query,
+                       SearchResult results[], int max_results)
+{
+    char query_terms[MAX_TERMS_IN_QUERY][MAX_WORD_LEN];
+    SearchResult *all_results;
+    int term_count;
+    int all_count = 0;
+    int doc_position;
+    int word_count;
+    int word_position;
+    int term_position;
+    int frequency;
+    int result_count;
+
+    if (docs == NULL || doc_count <= 0 || results == NULL || max_results <= 0)
+    {
+        return 0;
+    }
+
+    // empty query or only punctuation / stopwords -> nothing to search for
+    term_count = parse_query(query, query_terms);
+    if (term_count == 0)
+    {
+        return 0;
+    }
+
+    // at most every document matches, so doc_count places are enough
+    all_results = malloc((size_t)doc_count * sizeof(SearchResult));
+    if (all_results == NULL)
+    {
+        printf("Error: out of memory in linear scan\n");
+        return 0;
+    }
+
+    for (doc_position = 0; doc_position < doc_count; doc_position++)
+    {
+        // empty files have no text, so they can never match
+        if (docs[doc_position].content != NULL)
+        {
+            word_count = normalize_and_tokenize(docs[doc_position].content,
+                                                document_terms, MAX_DOC_TERMS);
+
+            clear_result(&all_results[all_count], docs[doc_position].doc_id);
+
+            // count how many times each query term is in this document
+            for (term_position = 0; term_position < term_count; term_position++)
+            {
+                frequency = 0;
+                for (word_position = 0; word_position < word_count; word_position++)
+                {
+                    if (strcmp(document_terms[word_position], query_terms[term_position]) == 0)
+                    {
+                        frequency++;
+                    }
+                }
+
+                if (frequency > 0)
+                {
+                    all_results[all_count].score += frequency;
+                    all_results[all_count].matched_terms++;
+                    add_matched_term(&all_results[all_count], query_terms[term_position]);
+                }
+            }
+
+            // only keep the document if at least one term matched
+            if (all_results[all_count].score > 0.0)
+            {
+                all_count++;
+            }
+        }
+    }
+
+    result_count = copy_top_results(all_results, all_count, results, max_results);
+    free(all_results);
+    return result_count;
+}
+
+// ---------- main search: inverted index ----------
+
+// looks up each query term in the hash table and walks its posting list
+// score = sum of the query-term frequencies in the document
+int search_inverted_index(const InvertedIndex *index, const char *query,
+                          SearchResult results[], int max_results)
+{
+    char query_terms[MAX_TERMS_IN_QUERY][MAX_WORD_LEN];
+    const TermNode *found_terms[MAX_TERMS_IN_QUERY];
+    const PostingNode *posting;
+    SearchResult *all_results;
+    int *position_of_doc;
+    int term_count;
+    int term_position;
+    int largest_doc_id = -1;
+    int doc_id;
+    int all_count = 0;
+    int position;
+    int result_count;
+
+    if (index == NULL || results == NULL || max_results <= 0)
+    {
+        return 0;
+    }
+
+    term_count = parse_query(query, query_terms);
+    if (term_count == 0)
+    {
+        return 0;
+    }
+
+    // step 1: find every term once and remember the largest doc_id we will see
+    for (term_position = 0; term_position < term_count; term_position++)
+    {
+        found_terms[term_position] = lookup_term_hash(index, query_terms[term_position]);
+        if (found_terms[term_position] != NULL)
+        {
+            posting = found_terms[term_position]->postings;
+            while (posting != NULL)
+            {
+                if (posting->doc_id > largest_doc_id)
+                {
+                    largest_doc_id = posting->doc_id;
+                }
+                posting = posting->next;
+            }
+        }
+    }
+
+    // none of the terms is in the index
+    if (largest_doc_id < 0)
+    {
+        return 0;
+    }
+
+    // step 2: position_of_doc[doc_id] tells where that document is in all_results
+    // -1 means the document has not been added yet
+    position_of_doc = malloc((size_t)(largest_doc_id + 1) * sizeof(int));
+    all_results = malloc((size_t)(largest_doc_id + 1) * sizeof(SearchResult));
+    if (position_of_doc == NULL || all_results == NULL)
+    {
+        printf("Error: out of memory in index search\n");
+        free(position_of_doc);
+        free(all_results);
+        return 0;
+    }
+
+    for (doc_id = 0; doc_id <= largest_doc_id; doc_id++)
+    {
+        position_of_doc[doc_id] = -1;
+    }
+
+    // step 3: add the frequencies of every term to its documents
+    for (term_position = 0; term_position < term_count; term_position++)
+    {
+        if (found_terms[term_position] != NULL)
+        {
+            posting = found_terms[term_position]->postings;
+            while (posting != NULL)
+            {
+                doc_id = posting->doc_id;
+                if (doc_id >= 0)
+                {
+                    // first time we see this document, give it a new place
+                    if (position_of_doc[doc_id] == -1)
+                    {
+                        position_of_doc[doc_id] = all_count;
+                        clear_result(&all_results[all_count], doc_id);
+                        all_count++;
+                    }
+
+                    position = position_of_doc[doc_id];
+                    all_results[position].score += posting->term_freq;
+                    all_results[position].matched_terms++;
+                    add_matched_term(&all_results[position], query_terms[term_position]);
+                }
+                posting = posting->next;
+            }
+        }
+    }
+
+    // step 4: rank and keep the best ones
+    result_count = copy_top_results(all_results, all_count, results, max_results);
+
+    free(position_of_doc);
+    free(all_results);
+    return result_count;
 }
