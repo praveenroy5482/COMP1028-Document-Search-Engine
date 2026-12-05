@@ -122,9 +122,62 @@ int main(void)
                 {
                     printf("Please load documents first.\n");
                 }
+                else if (index->unique_terms == 0)
+                {
+                    printf("Please build the index first.\n");
+                }
                 else
                 {
-                    printf("Search module is not implemented yet.\n");
+                    char query[256];
+                    char mode_input[32];
+                    int use_tfidf = 1;
+                    SearchResult *results;
+                    int result_count;
+
+                    printf("Enter search query: ");
+                    if (fgets(query, (int)sizeof(query), stdin) != NULL)
+                    {
+                        if (strchr(query, '\n') == NULL)
+                        {
+                            int c;
+                            while ((c = getchar()) != '\n' && c != EOF)
+                            {
+                            }
+                        }
+                        query[strcspn(query, "\r\n")] = '\0';
+
+                        printf("Use TF-IDF scoring? (1 = yes, 0 = no): ");
+                        if (fgets(mode_input, (int)sizeof(mode_input), stdin) != NULL)
+                        {
+                            int parsed_mode = 1;
+                            char extra;
+
+                            if (strchr(mode_input, '\n') == NULL)
+                            {
+                                int c;
+                                while ((c = getchar()) != '\n' && c != EOF)
+                                {
+                                }
+                            }
+                            if (sscanf(mode_input, "%d %c", &parsed_mode, &extra) == 1 && (parsed_mode == 0 || parsed_mode == 1))
+                            {
+                                use_tfidf = parsed_mode;
+                            }
+                        }
+
+                        results = malloc(MAX_RESULTS * sizeof(SearchResult));
+                        if (results == NULL)
+                        {
+                            printf("Memory allocation failed for search results.\n");
+                        }
+                        else
+                        {
+                            result_count = search_inverted_index(index, docs, doc_count, query, use_tfidf, results, MAX_RESULTS);
+                            display_search_results(results, result_count, docs, doc_count, 10);
+                            free(results);
+                            results = NULL;
+                        }
+                    }
                 }
                 break;
             case 5:                //calls src/ui.c to preview the first loaded document
@@ -144,6 +197,7 @@ int main(void)
                 printf("Binary index persistence is not implemented yet.\n");
                 break;
             case 8:                //calls src/benchmark.c timing comparison suite
+                run_query_category_tests(index, docs, doc_count);
                 run_performance_benchmark(index, docs, doc_count);
                 break;
             case 9:                //stops the menu loop so cleanup runs below

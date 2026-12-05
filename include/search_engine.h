@@ -95,6 +95,7 @@ int export_results_csv(const char *file_path, const char *query, const SearchRes
 //module 6 (src/benchmark.c) runs category test queries and compares search engine performance
 void run_query_category_tests(const InvertedIndex *index, const Document docs[], int doc_count);                //verifies all mandatory query categories
 void run_performance_benchmark(const InvertedIndex *index, const Document docs[], int doc_count);               //measures linear scan vs list vs hash speed
+void run_retrieval_evaluation(const InvertedIndex *index, const Document docs[], int doc_count, const char *collection_path, const char *query_path, const char *qrels_path);                //computes precision@10, recall@10, and mrr on cranfield
 
 //module 7 (src/ui.c) prints menus, collection stats, ranked search results, and document previews
 void display_main_menu(void);               //displays formatted ui menu options
