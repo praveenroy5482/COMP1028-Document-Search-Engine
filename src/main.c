@@ -73,9 +73,23 @@ int main(void)
 
     init_inverted_index(index);                //clears list head, hash buckets, and counters
 
+    SearchResult *last_results = malloc(MAX_RESULTS * sizeof(SearchResult));
+    if (last_results == NULL)
+    {
+        free(index);
+        index = NULL;
+        free(docs);
+        docs = NULL;
+        printf("Memory allocation failed for results.\n");
+        return 1;
+    }
+
     char stopwords[MAX_STOPWORDS][MAX_WORD_LEN];
     int stopword_count = load_stopwords("data/stopwords.txt", stopwords, MAX_STOPWORDS);                //returns 0 while stubbed
     int doc_count = 0;
+    char last_query[256] = "";
+    int last_result_count = 0;
+    int is_cranfield = 0;
     int running = 1;
 
     //repeats menu prompt and action dispatch until the user chooses exit
@@ -88,15 +102,80 @@ int main(void)
         {
             case 1:                //calls src/loader.c to load stage 1 text files
             {
-                int loaded = load_documents_from_folder("data/stage1_sample", docs, MAX_DOCS);
+                char src_input[32];
+                int load_opt = 1;
+                int loaded = 0;
+
+                printf("Select corpus (1 = Stage 1, 2 = Cranfield, 3 = Custom folder): ");
+                if (fgets(src_input, (int)sizeof(src_input), stdin) != NULL)
+                {
+                    int parsed = 1;
+                    char extra;
+
+                    if (strchr(src_input, '\n') == NULL)
+                    {
+                        int c;
+                        while ((c = getchar()) != '\n' && c != EOF)
+                        {
+                        }
+                    }
+                    if (sscanf(src_input, "%d %c", &parsed, &extra) == 1 && parsed >= 1 && parsed <= 3)
+                    {
+                        load_opt = parsed;
+                    }
+                }
+
+                if (doc_count > 0)
+                {
+                    free_documents(docs, doc_count);
+                    free_inverted_index(index);
+                    doc_count = 0;
+                    last_result_count = 0;
+                }
+
+                if (load_opt == 2)
+                {
+                    loaded = load_cranfield_trec("data/stage2_cranfield/cran.all.1400", docs, MAX_DOCS);
+                    is_cranfield = 1;
+                }
+                else if (load_opt == 3)
+                {
+                    char folder[MAX_PATH_LEN];
+
+                    printf("Enter folder path: ");
+                    if (fgets(folder, (int)sizeof(folder), stdin) != NULL)
+                    {
+                        if (strchr(folder, '\n') == NULL)
+                        {
+                            int c;
+                            while ((c = getchar()) != '\n' && c != EOF)
+                            {
+                            }
+                        }
+                        folder[strcspn(folder, "\r\n")] = '\0';
+                        loaded = load_documents_from_folder(folder, docs, MAX_DOCS);
+                    }
+                    is_cranfield = 0;
+                }
+                else
+                {
+                    loaded = load_documents_from_folder("data/stage1_sample", docs, MAX_DOCS);
+                    is_cranfield = 0;
+                }
+
                 if (loaded > 0)
                 {
                     doc_count = loaded;
+                    for (int i = 0; i < doc_count; i++)
+                    {
+                        compute_document_term_counts(&docs[i], stopwords, stopword_count);
+                    }
                     printf("Loaded %d documents.\n", doc_count);
                 }
                 else
                 {
-                    printf("Document loader is not implemented yet.\n");
+                    is_cranfield = 0;
+                    printf("Failed to load documents.\n");
                 }
                 break;
             }
@@ -131,8 +210,6 @@ int main(void)
                     char query[256];
                     char mode_input[32];
                     int use_tfidf = 1;
-                    SearchResult *results;
-                    int result_count;
 
                     printf("Enter search query: ");
                     if (fgets(query, (int)sizeof(query), stdin) != NULL)
@@ -165,18 +242,9 @@ int main(void)
                             }
                         }
 
-                        results = malloc(MAX_RESULTS * sizeof(SearchResult));
-                        if (results == NULL)
-                        {
-                            printf("Memory allocation failed for search results.\n");
-                        }
-                        else
-                        {
-                            result_count = search_inverted_index(index, docs, doc_count, query, use_tfidf, results, MAX_RESULTS);
-                            display_search_results(results, result_count, docs, doc_count, 10);
-                            free(results);
-                            results = NULL;
-                        }
+                        strcpy(last_query, query);
+                        last_result_count = search_inverted_index(index, docs, doc_count, query, use_tfidf, last_results, MAX_RESULTS);
+                        display_search_results(last_results, last_result_count, docs, doc_count, 10);
                     }
                 }
                 break;
@@ -187,18 +255,118 @@ int main(void)
                 }
                 else
                 {
-                    display_document_preview(&docs[0], "");
+                    char idx_input[32];
+                    int idx = 0;
+
+                    printf("Enter document index (0-%d): ", doc_count - 1);
+                    if (fgets(idx_input, (int)sizeof(idx_input), stdin) != NULL)
+                    {
+                        int parsed = 0;
+                        char extra;
+
+                        if (strchr(idx_input, '\n') == NULL)
+                        {
+                            int c;
+                            while ((c = getchar()) != '\n' && c != EOF)
+                            {
+                            }
+                        }
+                        if (sscanf(idx_input, "%d %c", &parsed, &extra) == 1 && parsed >= 0 && parsed < doc_count)
+                        {
+                            idx = parsed;
+                        }
+                    }
+                    display_document_preview(&docs[idx], last_query);
                 }
                 break;
             case 6:                //placeholder hook for src/storage.c report export
-                printf("Report export is not implemented yet.\n");
+                if (last_result_count == 0)
+                {
+                    printf("Please run a search first.\n");
+                }
+                else if (export_results_txt("output/report.txt", last_query, last_results, last_result_count, docs, doc_count) &&
+                         export_results_csv("output/report.csv", last_query, last_results, last_result_count, docs, doc_count))
+                {
+                    printf("Reports exported to output/report.txt and output/report.csv.\n");
+                }
+                else
+                {
+                    printf("Failed to export report.\n");
+                }
                 break;
             case 7:                //placeholder hook for src/storage.c binary persistence
-                printf("Binary index persistence is not implemented yet.\n");
+            {
+                char p_input[32];
+                int p_opt = 0;
+
+                printf("1 = Save index, 2 = Load index: ");
+                if (fgets(p_input, (int)sizeof(p_input), stdin) != NULL)
+                {
+                    int parsed = 0;
+                    char extra;
+
+                    if (strchr(p_input, '\n') == NULL)
+                    {
+                        int c;
+                        while ((c = getchar()) != '\n' && c != EOF)
+                        {
+                        }
+                    }
+                    if (sscanf(p_input, "%d %c", &parsed, &extra) == 1)
+                    {
+                        p_opt = parsed;
+                    }
+                }
+
+                if (p_opt == 1)
+                {
+                    if (index->unique_terms == 0)
+                    {
+                        printf("Please build the index first.\n");
+                    }
+                    else if (save_index_binary("output/index.bin", index, docs, doc_count))
+                    {
+                        printf("Index saved to output/index.bin.\n");
+                    }
+                    else
+                    {
+                        printf("Failed to save index.\n");
+                    }
+                }
+                else if (p_opt == 2)
+                {
+                    if (doc_count > 0)
+                    {
+                        free_documents(docs, doc_count);
+                        doc_count = 0;
+                    }
+                    if (load_index_binary("output/index.bin", index, docs, &doc_count))
+                    {
+                        is_cranfield = 0;
+                        last_result_count = 0;
+                        printf("Loaded %d documents from output/index.bin.\n", doc_count);
+                    }
+                    else
+                    {
+                        printf("Failed to load index.\n");
+                    }
+                }
+                else
+                {
+                    printf("Invalid option.\n");
+                }
                 break;
+            }
             case 8:                //calls src/benchmark.c timing comparison suite
                 run_query_category_tests(index, docs, doc_count);
                 run_performance_benchmark(index, docs, doc_count);
+                if (is_cranfield)
+                {
+                    run_retrieval_evaluation(index, docs, doc_count,
+                                             "data/stage2_cranfield/cran.all.1400",
+                                             "data/stage2_cranfield/cran.qry",
+                                             "data/stage2_cranfield/cranqrel");
+                }
                 break;
             case 9:                //stops the menu loop so cleanup runs below
                 printf("Exiting search engine.\n");
@@ -211,6 +379,9 @@ int main(void)
     }
 
     //frees all heap allocations and resets pointers before exiting
+    free(last_results);
+    last_results = NULL;
+
     free_inverted_index(index);
     free(index);
     index = NULL;
