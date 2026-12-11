@@ -6,15 +6,20 @@
 // todo load and sort stopwords from file
 int load_stopwords(const char *file_path, char stopwords[][MAX_WORD_LEN], int max_stopwords)
 {
-    FILE *fp = fopen(file_path, "r"); // open the file
-    char words[100];                  // a temporary box for one word
-    int count = 0;                    // count how many stopwords are loaded
+    FILE *fp;        // open the file
+    char words[100]; // a temporary box for one word
+    int count = 0;   // count how many stopwords are loaded
     int a;
+    if (file_path == NULL || stopwords == NULL || max_stopwords <= 0)
+    {
+        return 0;
+    }
+    fp = fopen(file_path, "r");
     // check whether the file is opened successfully
     if (!fp)
     {
         fprintf(stderr, "Error opening stopwords file\n");
-        return -1;
+        return 0;
     }
     // read words from the file until EOF or max_stopwords is reached
     while (count < max_stopwords && fscanf(fp, "%99s", words) == 1)
@@ -39,6 +44,10 @@ int load_stopwords(const char *file_path, char stopwords[][MAX_WORD_LEN], int ma
 int is_stopword(const char *word, const char stopwords[][MAX_WORD_LEN], int stopword_count)
 {
     int i;
+    if (word == NULL || stopwords == NULL || stopword_count <= 0)
+    {
+        return 0;
+    }
     // compare the word with each stopword in the list
     for (i = 0; i < stopword_count; i++)
     { // strcmp return 0 if the two strings are equal
@@ -56,6 +65,11 @@ int normalize_and_tokenize(const char *text, char tokens[][MAX_WORD_LEN], int ma
     int count = 0; // how many words we have finished
     int a = 0;     // index of the text
     int b = 0;     // index of the current token
+
+    if (text == NULL || tokens == NULL || max_tokens <= 0)
+    {
+        return 0;
+    }
 
     // loop through the text until we reach the end
     for (a = 0;; a++)
@@ -105,6 +119,11 @@ void compute_document_term_counts(Document *doc, const char stopwords[][MAX_WORD
     int a, b;
     int found;
     // check whether the document and its content are valid
+    if (doc != NULL)
+    {
+        doc->total_terms = 0;
+        doc->unique_terms = 0;
+    }
     if (doc == NULL || doc->content == NULL)
     {
         return;
@@ -131,7 +150,7 @@ void compute_document_term_counts(Document *doc, const char stopwords[][MAX_WORD
 
         // check whether this word already appeared among the kept words
         found = 0;
-        for (b = 0; b < total; b++)
+        for (b = 0; b < unique; b++)
         {
             if (strcmp(tokens[b], tokens[a]) == 0)
             {
@@ -141,18 +160,18 @@ void compute_document_term_counts(Document *doc, const char stopwords[][MAX_WORD
         } // if we find it, we don't count it as unique
         if (!found)
         {
+            // move the kept word to the front of the array, so we can count unique words later
+            if (unique != a) // if total and a are the same, don't need to copy
+            {
+                strcpy(tokens[unique], tokens[a]);
+            }
             unique++;
         }
-        // move the kept word to the front of the array, so we can count unique words later
-        if (total != a) // if total and a are the same, don't need to copy
-        {
-            strcpy(tokens[total], tokens[a]);
-           }
-           total++;
-        }
-        // save the total and unique counts to the document structure
-        doc->total_terms = total;
-        doc->unique_terms = unique;
-
-        free(tokens); // give back the memory, so there is no memory leak
+        total++;
     }
+    // save the total and unique counts to the document structure
+    doc->total_terms = total;
+    doc->unique_terms = unique;
+
+    free(tokens); // give back the memory, so there is no memory leak
+}
